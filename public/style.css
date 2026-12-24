@@ -76,3 +76,4 @@ dt{color:var(--ink);font-weight:600}dd{margin:0;min-width:0;overflow-wrap:anywhe
 .book em{font-style:normal;font-weight:500}.book .ok{color:#a80d33;font-weight:600}
 .foot{padding-block:44px 28px;font-size:15px}
 .stamp.below{position:static;width:max-content;margin:18px 6px 14px auto}
+.field+div>.wallets{margin:0 0 20px}
