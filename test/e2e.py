@@ -1,0 +1,72 @@
+import re,json,subprocess,threading,http.server,os,time,base64
+from playwright.sync_api import sync_playwright
+hd=json.load(open('vercel.json'))['headers'][0]['headers']
+class H(http.server.SimpleHTTPRequestHandler):
+  def __init__(s,*a):super().__init__(*a,directory='public')
+  def do_GET(s):
+    if s.path[:3] in('/p/','/r/'):s.path='/index.html'
+    super().do_GET()
+  def end_headers(s):
+    for x in hd:s.send_header(x['key'],x['value'])
+    super().end_headers()
+  def log_message(s,*a):pass
+srv=http.server.ThreadingHTTPServer(('127.0.0.1',8123),H);threading.Thread(target=srv.serve_forever,daemon=True).start()
+def curl(url,body=None):
+  c=['curl','-sS','-m','20',url]
+  if body:c+=['-H','content-type: application/json','--data-raw',body]
+  return subprocess.run(c,capture_output=True,text=True).stdout
+def rpc(m,*p):return json.loads(curl('https://rpc.testnet.qms.finance',json.dumps(dict(jsonrpc='2.0',id=1,method=m,params=p))))['result']
+# find a real plain transfer
+n=int(rpc('eth_blockNumber'),16);t=None
+for i in range(1,40):
+  b=rpc('eth_getBlockByNumber',hex(n-i),True)
+  t=next((x for x in b['transactions'] if x['input']=='0x' and int(x['value'],16)>0 and x['to']),None)
+  if t:break
+ts=int(b['timestamp'],16);print('real tx',t['hash'],int(t['value'],16)/1e18)
+v=int(t['value'],16);amt=(str(v).zfill(19)[:-18]+'.'+str(v).zfill(19)[-18:]).rstrip('0').rstrip('.')
+def code(a=amt,at=ts-30,note='Dinner on Friday'):return base64.urlsafe_b64encode(json.dumps([1,t['to'],a,at,note]).encode()).decode().rstrip('=')
+WAL="""window.log=[];let ch='0x1';window.ethereum={request:async({method,params})=>{log.push([method,params]);
+if(method=='eth_requestAccounts')return['%s'];if(method=='eth_chainId')return ch;
+if(method=='wallet_switchEthereumChain'){if(!window.added){const e=new Error('unknown');e.code=4902;throw e}ch=params[0].chainId;return null}
+if(method=='wallet_addEthereumChain'){ch=params[0].chainId;return null}
+if(method=='eth_sendTransaction'){if(window.reject){const e=new Error('no');e.code=4001;throw e}return '%s'}}}"""%(t['from'],t['hash'])
+explorer={'mode':'real'}
+def route(r):
+  u=r.request.url
+  if 'qmsscan' in u and explorer['mode']=='none':return r.fulfill(json={'items':[],'next_page_params':None},headers={'access-control-allow-origin':'*'})
+  if r.request.method=='OPTIONS':return r.fulfill(status=204,headers={'access-control-allow-origin':'*','access-control-allow-headers':'*'})
+  r.fulfill(body=curl(u,r.request.post_data),content_type='application/json',headers={'access-control-allow-origin':'*'})
+B='http://127.0.0.1:8123'
+with sync_playwright() as p:
+  br=p.chromium.launch(executable_path='/usr/bin/google-chrome',args=['--no-sandbox'])
+  def page(w=390,hh=844,wal=True):
+    c=br.new_context(viewport={'width':w,'height':hh},device_scale_factor=1.5);c.route(re.compile('^https://'),route)
+    if wal:c.add_init_script(WAL)
+    g=c.new_page();g.on('console',lambda m:print('  console',m.type,m.text) if m.type in('error','warning') else None);g.on('pageerror',lambda e:print('  PAGEERR',e));return g
+  over=lambda g:g.evaluate('document.documentElement.scrollWidth-innerWidth')
+  g=page();g.goto(B);g.wait_for_timeout(300);g.screenshot(path='test/1.png',full_page=True)
+  g.click('text=Write the chit');print('errors:',g.locator('.err').all_inner_texts())
+  g.click('text=Use my wallet address');g.wait_for_timeout(200);print('filled',g.input_value('#to'))
+  g.fill('#to',t['to']);g.fill('#amount','12.5');g.fill('#note','Dinner <img src=x onerror=alert(1)>')
+  explorer['mode']='none';g.click('text=Write the chit');g.wait_for_selector('text=Not paid yet');print('note safe',g.inner_text('.note'),g.locator('img').count(),'over',over(g))
+  g.screenshot(path='test/2.png',full_page=True)
+  g.click('text=Write another chit');g.wait_for_timeout(200);print('book',g.locator('.book li').all_inner_texts())
+  g=page();g.goto(f'{B}/p/{code()}');g.wait_for_timeout(300);g.screenshot(path='test/3.png',full_page=True);print('over',over(g))
+  g.evaluate('window.reject=true');g.click('.btn.main');g.wait_for_timeout(3000);g.wait_for_selector('text=You cancelled',timeout=3000);print('reject ok')
+  g.evaluate('window.reject=false');g.click('.btn.main');g.wait_for_selector('.stamp',timeout=20000);g.wait_for_timeout(500)
+  print('sent',[x for x in g.evaluate('log') if x[0]=='eth_sendTransaction'][-1],[x[0] for x in g.evaluate('log')]);g.screenshot(path='test/4.png',full_page=True);print(g.inner_text('dl'),'over',over(g))
+  g=page();g.goto(f"{B}/p/{code('9999')}/{t['hash']}");g.wait_for_selector('text=does not match');print('mismatch ok')
+  g.goto(f"{B}/p/{code(at=ts+500)}/{t['hash']}");g.wait_for_selector('text=does not match');print('old tx rejected ok')
+  g.goto(f"{B}/p/{code()}/0x{'ab'*32}");g.wait_for_selector('text=Waiting for');print('unknown ok')
+  g.goto(f'{B}/p/abc');g.wait_for_selector('text=not readable');print('bad link ok')
+  explorer['mode']='real'
+  g=page();g.goto(f'{B}/r/{code()}');
+  try:g.wait_for_selector('.stamp',timeout=25000);print('auto detect via live explorer ok')
+  except Exception:print('auto detect FAILED:',g.inner_text('.status'))
+  g=page();g.goto(f'{B}/p/{code()}');g.click('.btn.main')
+  try:g.wait_for_selector('text=Pay anyway',timeout=20000);print('double pay warning ok')
+  except Exception:print('double warn FAILED',g.inner_text('main')[-200:])
+  g=page(wal=False);g.goto(f'{B}/p/{code()}');g.click('.btn.main');print('no wallet',g.get_attribute('.help a','href')[:60])
+  g=page(1200,900);g.goto(B);g.wait_for_timeout(300);g.screenshot(path='test/5.png')
+  g=page(320,700);g.goto(f"{B}/p/{code('1234567.123456789')}");g.wait_for_timeout(200);print('320 over',over(g))
+  g=page();g.goto(f'{B}/p/{code()}/{t["hash"]}');g.wait_for_selector('.stamp');g.evaluate("document.querySelector('.amount b').textContent='1234.56789';document.querySelector('.stamp').classList.add('below')");g.screenshot(path='test/6.png')
