@@ -1,0 +1,21 @@
+{
+  "name": "chit",
+  "version": "1.0.0",
+  "description": "Payment links for QMS Testnet",
+  "scripts": {
+    "build": "esbuild src/main.js --bundle --minify --target=es2022 --outfile=public/app.js",
+    "test": "node test/lib.test.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "@fontsource/barlow": "^5.3.1",
+    "@fontsource/barlow-condensed": "^5.3.1",
+    "@noble/hashes": "^2.5.1",
+    "esbuild": "^0.28.2",
+    "qrcode-generator": "^2.0.4"
+  },
+  "private": true,
+  "type": "module"
+}
