@@ -77,3 +77,29 @@ dt{color:var(--ink);font-weight:600}dd{margin:0;min-width:0;overflow-wrap:anywhe
 .foot{padding-block:44px 28px;font-size:15px}
 .stamp.below{position:static;width:max-content;margin:18px 6px 14px auto}
 .field+div>.wallets{margin:0 0 20px}
+.green{--paper:#d3f0dc}
+.top{flex-wrap:wrap;gap:4px 20px}
+.tabs{display:flex;gap:4px}
+.tabs a{padding:11px 10px;color:var(--ink);font-weight:500;font-size:17px;text-decoration:none}
+.tabs a:hover{text-decoration:underline}
+.tabs a[aria-current]{font-weight:600;box-shadow:inset 0 -3px 0 var(--ink)}
+select{appearance:none;width:100%;min-height:46px;border:0;border-bottom:1.5px solid var(--soft);border-radius:0;color:var(--ink);font:500 18px/1.4 Barlow,sans-serif;padding:8px 26px 8px 0;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath fill='none' stroke='%23141b4d' stroke-width='2' d='m1 1 5 5 5-5'/%3E%3C/svg%3E") right 4px center/12px no-repeat}
+.lab{display:block;font-weight:600;margin-bottom:2px}
+.pair{display:grid;grid-template-columns:1fr 104px;gap:14px;align-items:end}
+.pair .unit{font-weight:500;font-size:18px;padding:9px 0;border-bottom:1.5px solid var(--soft)}
+.pair input.big{font-size:44px;min-width:0}
+output.big{font:700 44px/1.1 'Barlow Condensed',sans-serif;padding:8px 0;overflow-wrap:anywhere}
+.green .hint{color:#3d4a63}
+.bal .textbtn{padding:4px 0;min-height:32px;font-size:15px}
+.who{margin-bottom:10px}.who .wallets{margin:4px 0 12px}
+.quote{margin:0 0 20px}.quote:empty{display:none}
+.quote .row,.roomy .row{grid-template-columns:150px 1fr}
+.warn{color:#a80d33;font-weight:600}
+.mine{border-top:2px solid var(--ink);margin-top:28px;padding-top:16px}
+.mine h2{font:600 22px/1.1 'Barlow Condensed',sans-serif;margin:0 0 6px}.mine p{margin:0}
+.roomy{margin-top:64px}
+.each{margin:4px 0 0;font-weight:500}
+.tally{list-style:none;margin:16px 0 0;padding:0}
+.tally li{display:flex;justify-content:space-between;gap:12px;padding:9px 0;border-bottom:1px solid #141b4d40;color:var(--soft)}
+.yellow .tally li{color:#4d5068}
+.tally .in{color:var(--ink);font-weight:600}
