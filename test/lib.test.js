@@ -13,3 +13,18 @@ const d = L.decodeRequest(L.encodeRequest(r));
 assert.deepEqual([d.to, d.wei, d.at, d.note], [r.to, r.wei, r.at, r.note]);
 for (const x of ['', 'abc', '%%%', L.encodeRequest(r).slice(0, -6)]) assert.equal(L.decodeRequest(x), null);
 console.log('ok');
+// split bills
+const g = { ...r, wei: L.shareOf(10n ** 19n, 3), people: 3 };
+assert.equal(L.formatWei(g.wei), '3.333334');
+assert.equal(L.shareOf(10n ** 19n, 4), 25n * 10n ** 17n);
+assert.equal(L.decodeRequest(L.encodeRequest(g)).people, 3);
+assert.equal(d.people, 1);
+const enc = (x) => Buffer.from(JSON.stringify(x)).toString('base64url');
+for (const n of [0, 1, 51, 2.5, '3', null]) assert.equal(L.decodeRequest(enc([2, A, '1', r.at, '', n])), null);
+const D = await import('../src/dex.js');
+assert.equal(D.parseUnits('1.5', 6), 1500000n);
+assert.equal(D.parseUnits('0.0000001', 6), null);
+assert.equal(D.formatUnits(11n, 8), '0.00000011');
+assert.equal(D.short(1234567890n, 6), '1234.56');
+assert.equal(D.short(39596765137353390000n, 18), '39.5967');
+console.log('ok');

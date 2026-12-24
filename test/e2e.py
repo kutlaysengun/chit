@@ -4,7 +4,7 @@ hd=json.load(open('vercel.json'))['headers'][0]['headers']
 class H(http.server.SimpleHTTPRequestHandler):
   def __init__(s,*a):super().__init__(*a,directory='public')
   def do_GET(s):
-    if s.path[:3] in('/p/','/r/'):s.path='/index.html'
+    if s.path[:3] in('/p/','/r/') or s.path in('/swap','/pool'):s.path='/index.html'
     super().do_GET()
   def end_headers(s):
     for x in hd:s.send_header(x['key'],x['value'])
@@ -70,3 +70,24 @@ with sync_playwright() as p:
   g=page(1200,900);g.goto(B);g.wait_for_timeout(300);g.screenshot(path='test/5.png')
   g=page(320,700);g.goto(f"{B}/p/{code('1234567.123456789')}");g.wait_for_timeout(200);print('320 over',over(g))
   g=page();g.goto(f'{B}/p/{code()}/{t["hash"]}');g.wait_for_selector('.stamp');g.evaluate("document.querySelector('.amount b').textContent='1234.56789';document.querySelector('.stamp').classList.add('below')");g.screenshot(path='test/6.png')
+  # --- split bill
+  explorer['mode']='none'
+  g=page();g.goto(B);g.fill('#amount','10');g.select_option('#people','3');print('share',g.inner_text('.field [role=status]'));g.fill('#to',t['to']);g.fill('#note','Dinner on Friday');g.click('text=Write the chit');g.wait_for_selector('text=0 of 3 paid');g.screenshot(path='test/7.png',full_page=True);print('split over',over(g))
+  sc=base64.urlsafe_b64encode(json.dumps([2,t['to'],amt,ts-30,'Dinner',2]).encode()).decode().rstrip('=')
+  explorer['mode']='real'
+  g=page();g.goto(f'{B}/r/{sc}');g.wait_for_selector('.tally .in',timeout=25000);print('tally',g.inner_text('.status'),'|',g.locator('.tally li').all_inner_texts())
+  g=page();g.goto(f'{B}/p/{sc}');g.click('.btn.main');g.wait_for_selector('text=You already paid your share',timeout=25000);print('double share warning ok');g.screenshot(path='test/8.png',full_page=True)
+  # --- trades: a stand-in wallet that shows a public address, returns a mined hash and never signs
+  U=os.environ['CHIT_TEST_ADDRESS'] # any address with test tokens and a USDC pool share
+  TW=WAL.replace(t['from'],U)
+  def tpage(w=390):
+    c=br.new_context(viewport={'width':w,'height':844},device_scale_factor=1.5);c.route(re.compile('^https://'),route);c.add_init_script(TW);g=c.new_page()
+    g.on('pageerror',lambda e:print('  PAGEERR',e));g.on('console',lambda m:print('  console',m.text) if m.type=='error' else None);return g
+  g=tpage();g.goto(B+'/swap');g.click('text=Connect wallet');g.wait_for_selector('text=Balance');g.fill('#pay','1');g.wait_for_selector('.quote .row');g.screenshot(path='test/9.png',full_page=True);print('swap',g.inner_text('.quote').replace('\n',' '),'over',over(g))
+  g.evaluate('window.reject=true');g.click('.btn.main');g.wait_for_selector('text=You cancelled',timeout=20000);print('swap reject ok');g.evaluate('window.reject=false')
+  g.wait_for_selector('.btn.main:enabled');g.click('.btn.main');g.wait_for_selector('.stamp',timeout=30000);print('swap done',g.inner_text('dl').replace('\n',' '),[x for x in g.evaluate('log') if x[0]=='eth_sendTransaction'][-1]);g.screenshot(path='test/10.png',full_page=True)
+  g=tpage();g.goto(B+'/swap');g.click('text=Connect wallet');g.fill('#pay','99999');g.wait_for_selector('.quote .row');g.wait_for_selector('.btn.main:enabled');g.click('.btn.main');g.wait_for_selector('text=You need 99999',timeout=20000);print('too much ok:',g.inner_text('.status'))
+  g.select_option('#from','USDC');g.fill('#pay','1');g.wait_for_timeout(2500);g.click('.btn.main');g.wait_for_timeout(9000);print('erc20 flow:',g.inner_text('.status'),[ (x[1][0]['to'],x[1][0]['data'][:10]) for x in g.evaluate('log') if x[0]=='eth_sendTransaction'])
+  g=tpage();g.goto(B+'/pool');g.click('text=Connect wallet');g.wait_for_selector('.mine',timeout=25000);g.fill('#qms','1');g.wait_for_timeout(300);g.screenshot(path='test/11.png',full_page=True);print('pool',g.input_value('#tokamt'),g.inner_text('.quote').replace('\n',' '),g.inner_text('.mine p'),'over',over(g))
+  g.click('text=Remove half');g.wait_for_timeout(9000);print('remove flow:',g.inner_text('.status'),[ (x[1][0]['to'],x[1][0]['data'][:10]) for x in g.evaluate('log') if x[0]=='eth_sendTransaction'])
+  g=tpage(320);g.goto(B+'/pool');g.wait_for_timeout(800);print('320',over(g));g.goto(B+'/swap');g.wait_for_timeout(500);print('320',over(g))
