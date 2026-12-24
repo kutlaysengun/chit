@@ -6,6 +6,10 @@
     {
       "source": "/(p|r)/(.*)",
       "destination": "/index.html"
+    },
+    {
+      "source": "/(swap|pool)",
+      "destination": "/index.html"
     }
   ],
   "headers": [
