@@ -41,15 +41,25 @@ const b64 = (s) => btoa(String.fromCharCode(...new TextEncoder().encode(s))).rep
 const unb64 = (s) => new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0)));
 const cleanNote = (n) => String(n ?? '').replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim().slice(0, NOTE_MAX);
 
-// A request is [version, address, amount, unix seconds, note]
-export const encodeRequest = (r) => b64(JSON.stringify([1, r.to, formatWei(r.wei), r.at, cleanNote(r.note)]));
+// A request is [1, address, amount, unix seconds, note]. A split bill is [2, …, note, people]
+// and its amount is one person's share.
+export const MAX_PEOPLE = 50;
+export const encodeRequest = (r) => b64(JSON.stringify(r.people > 1
+  ? [2, r.to, formatWei(r.wei), r.at, cleanNote(r.note), r.people]
+  : [1, r.to, formatWei(r.wei), r.at, cleanNote(r.note)]));
+// Shares are rounded up to six decimals, so together they always cover the total.
+export function shareOf(total, people) {
+  const n = BigInt(people), step = 10n ** 12n, s = (total + n - 1n) / n;
+  return total % n === 0n ? s : ((s + step - 1n) / step) * step;
+}
 export function decodeRequest(code) {
   try {
     if (code.length > 700) return null;
-    const [v, a, amt, at, note] = JSON.parse(unb64(code));
+    const [v, a, amt, at, note, n] = JSON.parse(unb64(code));
     const to = parseAddress(a), wei = parseAmount(amt);
-    if (v !== 1 || !to || wei === null || !Number.isSafeInteger(at) || at < 1.7e9 || at > 1e10) return null;
-    return { to, wei, at, note: cleanNote(note), code };
+    const people = v === 2 ? n : 1;
+    if ((v !== 1 && v !== 2) || (v === 2 && !(Number.isInteger(n) && n >= 2 && n <= MAX_PEOPLE)) || !to || wei === null || !Number.isSafeInteger(at) || at < 1.7e9 || at > 1e10) return null;
+    return { to, wei, at, note: cleanNote(note), people, code };
   } catch { return null; }
 }
 export const serial = (code) => bytesToHex(keccak_256(utf8ToBytes(code))).slice(0, 6).toUpperCase();
@@ -72,23 +82,26 @@ export async function checkTx(req, hash) {
   const right = tx.to && tx.to.toLowerCase() === req.to.toLowerCase() && BigInt(tx.value) === req.wei && time >= req.at - 60;
   return right ? { state: 'paid', hash, from: checksum(tx.from), time, block: parseInt(rc.blockNumber, 16) } : { state: 'mismatch' };
 }
-// Uses the explorer's index to find a payment, then checkTx confirms it against the chain.
-export async function findPayment(req, skip = new Set()) {
+// Uses the explorer's index to find payments, then checkTx confirms each one against the chain.
+const known = new Map();
+export async function findPayments(req, max = 1, skip = new Set()) {
   let q = 'filter=to';
+  const hits = [];
   for (let page = 0; page < 5; page++) {
     const r = await fetch(`${CHAIN.explorer}/api/v2/addresses/${req.to}/transactions?${q}`);
-    if (r.status === 404) return null;
+    if (r.status === 404) return hits;
     if (!r.ok) throw new Error('The explorer did not answer');
     const j = await r.json();
     for (const t of j.items ?? []) {
-      if (t.timestamp && Date.parse(t.timestamp) / 1000 < req.at - 60) return null;
+      if (t.timestamp && Date.parse(t.timestamp) / 1000 < req.at - 60) return hits;
       if (t.value === req.wei.toString() && t.status === 'ok' && !skip.has(t.hash)) {
-        const c = await checkTx(req, t.hash);
-        if (c.state === 'paid') return c;
+        const key = req.code + t.hash, c = known.get(key) ?? await checkTx(req, t.hash);
+        if (c.state === 'paid') { known.set(key, c); hits.push(c); if (hits.length >= max) return hits; }
       }
     }
-    if (!j.next_page_params) return null;
+    if (!j.next_page_params) return hits;
     q = 'filter=to&' + new URLSearchParams(j.next_page_params);
   }
-  return null;
+  return hits;
 }
+export const findPayment = async (req, skip) => (await findPayments(req, 1, skip))[0] ?? null;

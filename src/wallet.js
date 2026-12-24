@@ -23,7 +23,12 @@ export async function useChain(p) {
   // Never send unless the wallet confirms it is on the testnet.
   if (!(await on())) throw new Error('Your wallet is still on another network. Switch it to QMS Testnet and try again.');
 }
-export const send = (p, from, req) => p.request({ method: 'eth_sendTransaction', params: [{ from, to: req.to, value: '0x' + req.wei.toString(16), chainId: CHAIN.hex }] });
+export async function sendTx(p, from, { to, value, data }) {
+  const tx = await p.request({ method: 'eth_sendTransaction', params: [{ from, to, value: '0x' + value.toString(16), ...(data && { data }), chainId: CHAIN.hex }] });
+  if (!/^0x[0-9a-f]{64}$/i.test(tx)) throw new Error('The wallet did not return a transaction. Check its activity list before trying again.');
+  return tx;
+}
+export const send = (p, from, req) => sendTx(p, from, { to: req.to, value: req.wei });
 export function explain(e) {
   if (e?.code === 4001) return 'You cancelled in the wallet. Nothing was sent.';
   if (e?.code === -32002) return 'Your wallet already has a request open. Open the wallet to answer it.';

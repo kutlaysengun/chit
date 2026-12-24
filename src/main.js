@@ -1,22 +1,14 @@
 import qrcode from 'qrcode-generator';
 import * as L from './lib.js';
 import * as W from './wallet.js';
+import { ui } from './ui.js';
+import { swapView, poolView } from './trade.js';
 
 const app = document.getElementById('app');
 const T = 'tQMS';
 let timer = 0, view = 0;
 
-// Text always goes in as text nodes, so nothing in a link can become markup.
-function h(tag, props, ...kids) {
-  const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(props ?? {})) {
-    if (v == null || v === false) continue;
-    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
-    else el.setAttribute(k, v === true ? '' : v);
-  }
-  el.append(...kids.flat().filter((k) => k != null && k !== false));
-  return el;
-}
+const { h, ext, row, addr, slip, pickWallet } = ui;
 const store = {
   all() { try { return JSON.parse(localStorage.getItem('chit') || '[]').filter((x) => x && typeof x.code === 'string'); } catch { return []; } },
   put(code, extra) {
@@ -31,9 +23,6 @@ const store = {
 const link = (code, tx) => `${location.origin}/p/${code}${tx ? '/' + tx : ''}`;
 const go = (path) => { history.pushState(null, '', path); render(); scrollTo(0, 0); };
 const when = (s) => new Date(s * 1000).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-const ext = (href, text) => h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, text);
-const row = (k, ...v) => h('div', { class: 'row' }, h('dt', null, k), h('dd', null, ...v));
-const addr = (a) => h('span', { class: 'addr' }, a.match(/.{1,6}/g).map((p) => h('span', null, p)));
 
 function copyBtn(text, label) {
   const b = h('button', { class: 'btn', type: 'button', onclick: async () => {
@@ -50,23 +39,17 @@ function qr(text) {
   box.innerHTML = `<svg viewBox="0 0 ${n + 8} ${n + 8}" shape-rendering="crispEdges"><path fill="#fff" d="M0 0h${n + 8}v${n + 8}H0z"/><path fill="#141b4d" d="${d}"/></svg>`;
   return box;
 }
-function slip(copy, title, no, ...kids) {
-  return h('section', { class: `slip ${copy}` }, h('header', null, h('h1', null, title), no && h('span', { class: 'no' }, 'No. ' + no)), ...kids);
-}
 const amount = (wei) => h('p', { class: 'amount' }, h('b', null, L.formatWei(wei)), ' ', h('span', null, T));
 
-function pickWallet(use) {
-  const box = h('div', { class: 'wallets' });
-  const l = W.wallets();
-  if (l.length === 1) use(l[0].provider);
-  else l.forEach((w) => box.append(h('button', { class: 'btn', type: 'button', onclick: () => { box.replaceChildren(); use(w.provider); } }, w.name)));
-  return box;
-}
 
 // 1. Write a request
 function writeView() {
   const field = (id, label, props, hint) => h('div', { class: 'field' }, h('label', { for: id }, label), h('input', { id, name: id, autocomplete: 'off', ...props }), hint, h('p', { class: 'err', id: id + '-e', role: 'alert' }));
-  const fillSlot = h('div');
+  const fillSlot = h('div'), shareLine = h('p', { class: 'hint', role: 'status' });
+  const share = () => {
+    const n = Number(f.elements.people.value), wei = L.parseAmount(f.elements.amount.value);
+    shareLine.textContent = n > 1 && wei ? `Each person pays ${L.formatWei(L.shareOf(wei, n))} ${T}.` : '';
+  };
   const say = (id, m) => { f.querySelector(`#${id}-e`).textContent = m; f.elements[id].setAttribute('aria-invalid', m ? 'true' : 'false'); };
   const f = h('form', { novalidate: true, onsubmit: (e) => {
     e.preventDefault();
@@ -75,11 +58,14 @@ function writeView() {
     say('to', to ? '' : 'This is not a valid address. Copy it again from your wallet.');
     if (wei === null) return f.elements.amount.focus();
     if (!to) return f.elements.to.focus();
-    const code = L.encodeRequest({ to, wei, at: Math.floor(Date.now() / 1000), note: f.elements.note.value });
+    const people = Number(f.elements.people.value) || 1;
+    const code = L.encodeRequest({ to, wei: L.shareOf(wei, people), at: Math.floor(Date.now() / 1000), note: f.elements.note.value, people });
     store.put(code, { mine: true });
     go('/r/' + code);
   } },
-    field('amount', 'Amount in ' + T, { inputmode: 'decimal', placeholder: '0.00', class: 'big' }),
+    field('amount', 'Amount in ' + T, { inputmode: 'decimal', placeholder: '0.00', class: 'big', oninput: () => share() }),
+    h('div', { class: 'field' }, h('label', { for: 'people' }, 'Who pays?'), h('select', { id: 'people', name: 'people', onchange: () => share() },
+      h('option', { value: 1 }, 'One person'), Array.from({ length: L.MAX_PEOPLE - 1 }, (_, i) => h('option', { value: i + 2 }, `Split between ${i + 2} people`))), shareLine),
     field('note', 'What is it for?', { maxlength: L.NOTE_MAX, placeholder: 'Dinner on Friday' }, h('p', { class: 'hint' }, 'Optional. Anyone with the link can read it.')),
     field('to', 'Pay to', { placeholder: '0x…', spellcheck: 'false', class: 'mono' }, h('button', { class: 'textbtn', type: 'button', onclick: () => {
       say('to', '');
@@ -92,24 +78,35 @@ function writeView() {
   app.replaceChildren(
     h('div', { class: 'intro' }, h('p', { class: 'lead' }, 'Ask for ', T, ' with a link.'), h('p', null, 'Write the amount, send the link or show the QR code. The payer confirms in their own wallet, and the slip turns into a receipt you can check on-chain.')),
     slip('white', 'Payment request', null, f),
-    mine.length > 0 && h('section', { class: 'book' }, h('h2', null, 'Your chits on this device'), h('ul', null, mine.map((x) => h('li', null, h('a', { href: '/r/' + x.code, 'data-nav': true }, h('b', null, L.formatWei(x.r.wei) + ' ' + T), h('span', null, x.r.note || 'No note'), h('em', { class: x.tx ? 'ok' : '' }, x.tx ? 'Paid' : 'Open')))))) || '');
+    mine.length > 0 && h('section', { class: 'book' }, h('h2', null, 'Your chits on this device'), h('ul', null, mine.map((x) => h('li', null, h('a', { href: '/r/' + x.code, 'data-nav': true }, h('b', null, L.formatWei(x.r.wei) + ' ' + T + (x.r.people > 1 ? ' × ' + x.r.people : '')), h('span', null, x.r.note || 'No note'), h('em', { class: x.tx ? 'ok' : '' }, x.tx ? 'Paid' : 'Open')))))) || '');
 }
 
 // 2. The requester's copy: share it and wait for the money
 function requestView(r) {
   const url = link(r.code), my = view;
-  const status = h('p', { class: 'status', role: 'status' }, 'Looking for a payment…');
-  app.replaceChildren(slip('white', 'Payment request', L.serial(r.code), amount(r.wei), r.note && h('p', { class: 'note' }, r.note), qr(url),
+  const status = h('p', { class: 'status', role: 'status' }, 'Looking for a payment…'), tally = h('div');
+  app.replaceChildren(slip('white', r.people > 1 ? 'Split bill' : 'Payment request', L.serial(r.code), amount(r.wei), r.people > 1 && h('p', { class: 'each' }, `each, from ${r.people} people`), r.note && h('p', { class: 'note' }, r.note), qr(url),
     h('p', { class: 'url' }, url),
     h('div', { class: 'actions' }, copyBtn(url, 'Copy link'), navigator.share && h('button', { class: 'btn', type: 'button', onclick: () => navigator.share({ title: `Payment request for ${L.formatWei(r.wei)} ${T}`, url }).catch(() => {}) }, 'Share')),
-    h('dl', null, row('Pay to', addr(r.to)), row('Written', when(r.at))), status),
+    h('dl', null, row('Pay to', addr(r.to)), row('Written', when(r.at))), status, tally),
     h('p', { class: 'after' }, h('a', { href: '/', 'data-nav': true }, 'Write another chit')));
   const saved = store.get(r.code)?.tx;
-  if (saved) return void history.replaceState(null, '', `/p/${r.code}/${saved}`) || render();
+  if (saved && r.people === 1) return void history.replaceState(null, '', `/p/${r.code}/${saved}`) || render();
   const look = async () => {
     let wait = 12000;
     try {
       const used = new Set(store.all().filter((x) => x.tx && x.code !== r.code).map((x) => x.tx));
+      if (r.people > 1) {
+        if (!document.hidden) {
+          const paid = await L.findPayments(r, r.people);
+          if (my !== view) return;
+          showTally(tally, r, paid);
+          status.textContent = paid.length >= r.people ? 'Everyone has paid.' : `${paid.length} of ${r.people} paid. This page checks every few seconds.`;
+          if (paid.length >= r.people) { store.put(r.code, { tx: 'all' }); return; }
+        }
+        timer = setTimeout(look, wait);
+        return;
+      }
       const hit = document.hidden ? null : await L.findPayment(r, used);
       if (my !== view) return;
       if (hit) { store.put(r.code, { tx: hit.hash }); history.replaceState(null, '', `/p/${r.code}/${hit.hash}`); return render(true); }
@@ -120,24 +117,33 @@ function requestView(r) {
   look();
 }
 
+function showTally(box, r, paid) {
+  box.replaceChildren(h('ol', { class: 'tally', 'aria-label': 'Payments received' }, Array.from({ length: r.people }, (_, i) => {
+    const p = paid[paid.length - 1 - i]; // oldest first
+    return h('li', { class: p ? 'in' : '' }, h('span', null, p ? p.from.slice(0, 6) + '…' + p.from.slice(-4) : 'Not paid yet'), p && h('a', { href: `/p/${r.code}/${p.hash}`, 'data-nav': true }, 'Receipt'));
+  })));
+}
+
 // 3. The payer's copy
 function payView(r) {
   const my = view, done = store.get(r.code)?.tx;
   if (done) { history.replaceState(null, '', `/p/${r.code}/${done}`); return render(); }
-  const msg = h('p', { class: 'status', role: 'status' }), slot = h('div');
+  const msg = h('p', { class: 'status', role: 'status' }), slot = h('div'), tally = h('div');
+  if (r.people > 1) L.findPayments(r, r.people).then((p) => { if (my === view) showTally(tally, r, p); }).catch(() => {});
+  const group = r.people > 1;
   const pay = async (p) => {
     btn.disabled = true;
     try {
-      msg.textContent = 'Checking whether this was already paid…';
-      const paid = await L.findPayment(r).catch(() => null);
-      if (my !== view) return;
-      if (paid && !confirmTwice) { confirmTwice = true; btn.disabled = false; btn.textContent = 'Pay anyway'; msg.replaceChildren('A payment of this exact amount already reached this address. ', h('a', { href: `/p/${r.code}/${paid.hash}`, 'data-nav': true }, 'See the receipt')); return; }
       msg.textContent = 'Open your wallet to connect.';
       const from = await W.connect(p);
+      msg.textContent = 'Checking whether this was already paid…';
+      const all = await L.findPayments(r, r.people).catch(() => []);
+      const paid = group ? (all.length >= r.people ? all[0] : all.find((x) => x.from.toLowerCase() === from.toLowerCase())) : all[0];
+      if (my !== view) return;
+      if (paid && !confirmTwice) { confirmTwice = true; btn.disabled = false; btn.textContent = 'Pay anyway'; msg.replaceChildren(!group ? 'A payment of this exact amount already reached this address. ' : all.length >= r.people ? 'All shares of this bill are already paid. ' : 'You already paid your share from this account. ', h('a', { href: `/p/${r.code}/${paid.hash}`, 'data-nav': true }, 'See the receipt')); return; }
       await W.useChain(p);
       msg.textContent = 'Check the amount and address in your wallet, then confirm.';
       const tx = await W.send(p, from, r);
-      if (!/^0x[0-9a-f]{64}$/i.test(tx)) throw new Error('The wallet did not return a transaction. Check its activity list before paying again.');
       store.put(r.code, { tx });
       if (my === view) { history.replaceState(null, '', `/p/${r.code}/${tx}`); render(true); }
     } catch (e) { if (my === view) { msg.textContent = W.explain(e); btn.disabled = false; } }
@@ -151,8 +157,8 @@ function payView(r) {
     }
     slot.replaceChildren(pickWallet(pay));
   } }, `Pay ${L.formatWei(r.wei)} ${T}`);
-  app.replaceChildren(slip('yellow', 'Please pay', L.serial(r.code), amount(r.wei), r.note && h('p', { class: 'note' }, r.note),
-    h('dl', null, row('Pay to', addr(r.to)), row('Written', when(r.at)), row('Network', L.CHAIN.name)), btn, slot, msg),
+  app.replaceChildren(slip('yellow', group ? 'Pay your share' : 'Please pay', L.serial(r.code), amount(r.wei), group && h('p', { class: 'each' }, `your share of a bill split between ${r.people} people`), r.note && h('p', { class: 'note' }, r.note),
+    h('dl', null, row('Pay to', addr(r.to)), row('Written', when(r.at)), row('Network', L.CHAIN.name)), btn, slot, msg, tally),
     h('p', { class: 'after' }, 'Only pay people you know. Payments cannot be reversed. Need test coins? ', ext(L.CHAIN.faucet, 'Use the faucet'), '.'));
 }
 
@@ -160,7 +166,7 @@ function payView(r) {
 function receiptView(r, hash, fresh) {
   const my = view, url = link(r.code, hash);
   const box = h('div', { class: 'result', role: 'status' }, h('p', { class: 'status' }, 'Checking the payment on-chain…'));
-  const el = slip('pink', 'Receipt', L.serial(r.code), amount(r.wei), r.note && h('p', { class: 'note' }, r.note), box);
+  const el = slip('pink', 'Receipt', L.serial(r.code), amount(r.wei), r.people > 1 && h('p', { class: 'each' }, `one share of a bill split between ${r.people} people`), r.note && h('p', { class: 'note' }, r.note), box);
   app.replaceChildren(el, h('p', { class: 'after' }, h('a', { href: '/', 'data-nav': true }, 'Write a chit')));
   const txLink = () => ext(`${L.CHAIN.explorer}/tx/${hash}`, hash.slice(0, 10) + '…' + hash.slice(-8));
   let tries = 0;
@@ -173,7 +179,7 @@ function receiptView(r, hash, fresh) {
       const long = L.formatWei(r.wei).length > 5;
       el.querySelector('.amount').after(h('div', { class: 'stamp' + (fresh ? ' hit' : '') + (long ? ' below' : ''), 'aria-hidden': 'true' }, 'Paid'));
       box.replaceChildren(h('dl', null, row('Paid', when(c.time)), row('From', addr(c.from)), row('To', addr(r.to)), row('Block', c.block.toLocaleString('en-GB')), row('Transaction', txLink())),
-        h('p', { class: 'hint' }, 'Checked just now: the address, amount and time on-chain match this request.'), h('div', { class: 'actions' }, copyBtn(url, 'Copy receipt link')));
+        h('p', { class: 'hint' }, 'Checked just now: the address, amount and time on-chain match this request.'), h('div', { class: 'actions' }, copyBtn(url, 'Copy receipt link'), r.people > 1 && h('a', { class: 'btn', href: '/r/' + r.code, 'data-nav': true }, 'See who paid')));
       return;
     }
     const bad = { failed: 'This transaction failed, so the request is not paid.', mismatch: 'This transaction does not match the request. Do not treat it as a receipt.' }[c.state];
@@ -192,7 +198,15 @@ function receiptView(r, hash, fresh) {
 function render(fresh) {
   view++; clearTimeout(timer);
   const [, kind, code, tx] = location.pathname.split('/');
+  const mark = (path) => document.querySelectorAll('.tabs a').forEach((a) => (a.getAttribute('href') === path ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
+  mark(kind ? '' : '/');
   if (!kind) { document.title = 'Chit: payment links for QMS Testnet'; return writeView(); }
+  if (kind === 'swap' || kind === 'pool') {
+    document.title = kind === 'swap' ? 'Swap: Chit' : 'Pool: Chit';
+    const my = view, alive = () => my === view;
+    mark('/' + kind);
+    return app.replaceChildren(kind === 'swap' ? swapView(alive) : poolView(alive));
+  }
   const r = (kind === 'p' || kind === 'r') && code ? L.decodeRequest(code) : null;
   if (!r || (tx && !/^0x[0-9a-fA-F]{64}$/.test(tx))) {
     document.title = 'Chit: link not readable';
