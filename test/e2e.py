@@ -55,6 +55,25 @@ with sync_playwright() as p:
   g.evaluate('window.reject=true');g.click('.btn.main');g.wait_for_timeout(3000);g.wait_for_selector('text=You cancelled',timeout=3000);print('reject ok')
   g.evaluate('window.reject=false');g.click('.btn.main');g.wait_for_selector('.stamp',timeout=20000);g.wait_for_timeout(500)
   print('sent',[x for x in g.evaluate('log') if x[0]=='eth_sendTransaction'][-1],[x[0] for x in g.evaluate('log')]);g.screenshot(path='test/4.png',full_page=True);print(g.inner_text('dl'),'over',over(g))
+  # --- ChitPay: a made-up transaction with a real-looking Paid event
+  tx=[x for x in g.evaluate('log') if x[0]=='eth_sendTransaction'][-1][1][0];PAY='0xf8a77e4994391f0db5ea97e9ddcb25ff2530f2ba'
+  assert tx['to']==PAY and int(tx['value'],16)==v and tx['data'][-40:]==t['to'][2:].lower(),tx
+  rid='0x'+tx['data'][10:74];FH='0x'+'cd'*32;w=lambda a:'0x'+a[2:].lower().zfill(64);T0='0x37db9851b6c9a32f8ddcf4734e6526de7c85268ef735f7883ea70dc8a39c9c85'
+  def fake(g,rid=rid,taken=False,log=True):
+    def f(r):
+      q=json.loads(r.request.post_data or '{}');m=q.get('method');H={'access-control-allow-origin':'*'}
+      lg={'address':PAY,'topics':[T0,rid,w(t['from']),w(t['to'])],'data':hex(v),'transactionHash':FH}
+      if 'module=logs' in r.request.url:return r.fulfill(json={'result':[lg] if log else []},headers=H)
+      if 'qmsscan' in r.request.url:return r.fulfill(json={'items':[],'next_page_params':None},headers=H)
+      if m=='eth_getTransactionByHash' and q['params'][0]==FH:return r.fulfill(json={'result':{'to':PAY,'from':t['from'],'value':hex(v)}},headers=H)
+      if m=='eth_getTransactionReceipt' and q['params'][0]==FH:return r.fulfill(json={'result':{'status':'0x1','blockNumber':t['blockNumber'],'logs':[lg]}},headers=H)
+      if taken and m=='eth_call' and q['params'][0]['data'][:10]=='0x24108273':return r.fulfill(json={'result':w(t['from'])},headers=H)
+      route(r)
+    g.route(re.compile('^https://'),f);return g
+  g=fake(page());g.goto(f'{B}/p/{code()}/{FH}');g.wait_for_selector('text=the request number');print('contract receipt ok','over',over(g));g.screenshot(path='test/12.png',full_page=True)
+  g=fake(page(),rid='0x'+'11'*32);g.goto(f'{B}/p/{code()}/{FH}');g.wait_for_selector('text=does not match');print('other request number rejected ok')
+  g=fake(page());g.goto(f'{B}/r/{code()}');g.wait_for_selector('.stamp',timeout=20000);print('requester sees contract payment ok')
+  g=fake(page(),taken=True);g.goto(f'{B}/p/{code()}');g.click('.btn.main');g.wait_for_selector('text=cannot be paid twice',timeout=20000);assert not g.locator('.btn.main').count();print('second payment refused ok',[x[0] for x in g.evaluate('log')]);g.screenshot(path='test/13.png',full_page=True)
   g=page();g.goto(f"{B}/p/{code('9999')}/{t['hash']}");g.wait_for_selector('text=does not match');print('mismatch ok')
   g.goto(f"{B}/p/{code(at=ts+500)}/{t['hash']}");g.wait_for_selector('text=does not match');print('old tx rejected ok')
   g.goto(f"{B}/p/{code()}/0x{'ab'*32}");g.wait_for_selector('text=Waiting for');print('unknown ok')
