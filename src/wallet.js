@@ -28,7 +28,6 @@ export async function sendTx(p, from, { to, value, data }) {
   if (!/^0x[0-9a-f]{64}$/i.test(tx)) throw new Error('The wallet did not return a transaction. Check its activity list before trying again.');
   return tx;
 }
-export const send = (p, from, req) => sendTx(p, from, { to: req.to, value: req.wei });
 export function explain(e) {
   if (e?.code === 4001) return 'You cancelled in the wallet. Nothing was sent.';
   if (e?.code === -32002) return 'Your wallet already has a request open. Open the wallet to answer it.';

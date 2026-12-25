@@ -139,11 +139,15 @@ function payView(r) {
       msg.textContent = 'Checking whether this was already paid…';
       const all = await L.findPayments(r, r.people).catch(() => []);
       const paid = group ? (all.length >= r.people ? all[0] : all.find((x) => x.from.toLowerCase() === from.toLowerCase())) : all[0];
+      const share = await L.freeShare(r);
       if (my !== view) return;
+      if (share < 0) { btn.remove(); msg.replaceChildren(group ? 'All shares of this bill are already paid. ' : 'This request is already paid, and it cannot be paid twice. ', paid ? h('a', { href: `/p/${r.code}/${paid.hash}`, 'data-nav': true }, 'See the receipt') : ''); return; }
       if (paid && !confirmTwice) { confirmTwice = true; btn.disabled = false; btn.textContent = 'Pay anyway'; msg.replaceChildren(!group ? 'A payment of this exact amount already reached this address. ' : all.length >= r.people ? 'All shares of this bill are already paid. ' : 'You already paid your share from this account. ', h('a', { href: `/p/${r.code}/${paid.hash}`, 'data-nav': true }, 'See the receipt')); return; }
       await W.useChain(p);
-      msg.textContent = 'Check the amount and address in your wallet, then confirm.';
-      const tx = await W.send(p, from, r);
+      const t = L.payTx(r, share);
+      await L.dryRun(from, t);
+      msg.textContent = `Your wallet shows the ChitPay contract, ${L.checksum(L.PAY).slice(0, 6)}…${L.checksum(L.PAY).slice(-4)}. Check that and the amount, then confirm.`;
+      const tx = await W.sendTx(p, from, t);
       store.put(r.code, { tx });
       if (my === view) { history.replaceState(null, '', `/p/${r.code}/${tx}`); render(true); }
     } catch (e) { if (my === view) { msg.textContent = W.explain(e); btn.disabled = false; } }
@@ -158,7 +162,7 @@ function payView(r) {
     slot.replaceChildren(pickWallet(pay));
   } }, `Pay ${L.formatWei(r.wei)} ${T}`);
   app.replaceChildren(slip('yellow', group ? 'Pay your share' : 'Please pay', L.serial(r.code), amount(r.wei), group && h('p', { class: 'each' }, `your share of a bill split between ${r.people} people`), r.note && h('p', { class: 'note' }, r.note),
-    h('dl', null, row('Pay to', addr(r.to)), row('Written', when(r.at)), row('Network', L.CHAIN.name)), btn, slot, msg, tally),
+    h('dl', null, row('Pay to', addr(r.to)), row('Written', when(r.at)), row('Network', L.CHAIN.name), row('Paid through', ext(`${L.CHAIN.explorer}/address/${L.PAY}`, 'ChitPay contract'))), btn, slot, msg, tally),
     h('p', { class: 'after' }, 'Only pay people you know. Payments cannot be reversed. Need test coins? ', ext(L.CHAIN.faucet, 'Use the faucet'), '.'));
 }
 
@@ -179,7 +183,7 @@ function receiptView(r, hash, fresh) {
       const long = L.formatWei(r.wei).length > 5;
       el.querySelector('.amount').after(h('div', { class: 'stamp' + (fresh ? ' hit' : '') + (long ? ' below' : ''), 'aria-hidden': 'true' }, 'Paid'));
       box.replaceChildren(h('dl', null, row('Paid', when(c.time)), row('From', addr(c.from)), row('To', addr(r.to)), row('Block', c.block.toLocaleString('en-GB')), row('Transaction', txLink())),
-        h('p', { class: 'hint' }, 'Checked just now: the address, amount and time on-chain match this request.'), h('div', { class: 'actions' }, copyBtn(url, 'Copy receipt link'), r.people > 1 && h('a', { class: 'btn', href: '/r/' + r.code, 'data-nav': true }, 'See who paid')));
+        h('p', { class: 'hint' }, c.byContract ? 'Checked just now: the request number, address and amount on-chain match this request.' : 'Checked just now: the address, amount and time on-chain match this request.'), h('div', { class: 'actions' }, copyBtn(url, 'Copy receipt link'), r.people > 1 && h('a', { class: 'btn', href: '/r/' + r.code, 'data-nav': true }, 'See who paid')));
       return;
     }
     const bad = { failed: 'This transaction failed, so the request is not paid.', mismatch: 'This transaction does not match the request. Do not treat it as a receipt.' }[c.state];
